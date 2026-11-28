@@ -1,0 +1,88 @@
+{
+  "label": "with_index",
+  "repeats": 3,
+  "indexes": [
+    "_id_",
+    "capture_id_1_ts_1",
+    "detailed_label_1",
+    "dst_ip_1",
+    "dst_port_1",
+    "label_1",
+    "src_ip_1"
+  ],
+  "n_flows": 1193161,
+  "results": {
+    "q1_attack_share_per_capture": {
+      "median_s": 0.7863,
+      "runs_s": [
+        0.8351,
+        0.7829,
+        0.7863
+      ]
+    },
+    "q2_top_talkers": {
+      "median_s": 0.8408,
+      "runs_s": [
+        0.8408,
+        0.8561,
+        0.8407
+      ]
+    },
+    "q3_protocol_breakdown": {
+      "median_s": 0.6451,
+      "runs_s": [
+        0.6692,
+        0.6451,
+        0.6405
+      ]
+    },
+    "q4_top_malicious_ports": {
+      "median_s": 0.5857,
+      "runs_s": [
+        0.5857,
+        0.5809,
+        0.6123
+      ]
+    },
+    "q5_flows_per_minute": {
+      "median_s": 0.1957,
+      "runs_s": [
+        0.1993,
+        0.193,
+        0.1957
+      ]
+    },
+    "q6_scanner_fanout": {
+      "median_s": 1.2329,
+      "runs_s": [
+        1.2129,
+        1.238,
+        1.2329
+      ]
+    },
+    "q7_telnet_attack_count": {
+      "median_s": 0.1938,
+      "runs_s": [
+        0.2071,
+        0.1938,
+        0.1933
+      ]
+    },
+    "q8_capture_time_window": {
+      "median_s": 0.0016,
+      "runs_s": [
+        0.0024,
+        0.0016,
+        0.0014
+      ]
+    },
+    "q9_flows_to_host": {
+      "median_s": 0.0045,
+      "runs_s": [
+        0.0061,
+        0.0045,
+        0.0045
+      ]
+    }
+  }
+}

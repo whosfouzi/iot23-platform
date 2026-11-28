@@ -1,0 +1,70 @@
+{
+  "neo4j_g1_top_scanners": {
+    "median_s": 0.8491,
+    "runs_s": [
+      1.396,
+      0.8491,
+      0.7815
+    ]
+  },
+  "neo4j_g2_hosts_per_capture": {
+    "median_s": 0.5683,
+    "runs_s": [
+      0.6061,
+      0.5683,
+      0.5586
+    ]
+  },
+  "neo4j_g3_shared_targets": {
+    "median_s": 0.3351,
+    "runs_s": [
+      0.3591,
+      0.3351,
+      0.2787
+    ]
+  },
+  "g4_large_fanout_host": {
+    "capture": "CTU-IoT-Malware-Capture-3-1",
+    "host": "192.168.2.5",
+    "hosts_in_answer": 0,
+    "results_identical": true,
+    "neo4j": {
+      "median_s": 0.0196,
+      "runs_s": [
+        0.0191,
+        0.0197,
+        0.0196
+      ]
+    },
+    "mongodb": {
+      "median_s": 0.2965,
+      "runs_s": [
+        0.5885,
+        0.2921,
+        0.2965
+      ]
+    }
+  },
+  "g4_small_capture_host": {
+    "capture": "CTU-Honeypot-Capture-5-1",
+    "host": "fe80::1060:27a7:f64c:dec9",
+    "hosts_in_answer": 11,
+    "results_identical": true,
+    "neo4j": {
+      "median_s": 0.0016,
+      "runs_s": [
+        0.0024,
+        0.0016,
+        0.0015
+      ]
+    },
+    "mongodb": {
+      "median_s": 0.0021,
+      "runs_s": [
+        0.0021,
+        0.002,
+        0.0022
+      ]
+    }
+  }
+}
