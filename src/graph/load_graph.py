@@ -63,7 +63,11 @@ def to_row(doc):
 
 
 def reset_graph(session):
-    session.run("MATCH (n) CALL { WITH n DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS").consume()
+    """Delete relationships then nodes in bounded batches so hub nodes never exhaust Neo4j memory."""
+    while session.run("MATCH ()-[r]->() WITH r LIMIT 50000 DELETE r RETURN count(r) AS c").single()["c"] > 0:
+        pass
+    while session.run("MATCH (n) WITH n LIMIT 50000 DELETE n RETURN count(n) AS c").single()["c"] > 0:
+        pass
     session.run("CREATE CONSTRAINT host_uid IF NOT EXISTS FOR (h:Host) REQUIRE h.uid IS UNIQUE").consume()
 
 
@@ -107,9 +111,14 @@ def main():
         print("Resetting graph and creating constraint ...")
         reset_graph(session)
 
-    print("Aggregating edges in MongoDB and loading into Neo4j ...")
-    cursor = db.flows.aggregate(EDGE_PIPELINE, allowDiskUse=True)
-    n_edges = load_edges(driver, cursor, args.batch_size)
+    print("Aggregating edges in MongoDB and loading into Neo4j ...", flush=True)
+    n_edges = 0
+    for cap in db.captures.find({}, {"_id": 1}).sort("_id", 1):
+        cid = cap["_id"]
+        cursor = db.flows.aggregate([{"$match": {"capture_id": cid}}] + EDGE_PIPELINE, allowDiskUse=True)
+        sent = load_edges(driver, cursor, args.batch_size, log_every=50)
+        n_edges += sent
+        print(f"  {cid:<32} edges={sent:>7}", flush=True)
 
     with driver.session() as session:
         n_nodes = session.run("MATCH (h:Host) RETURN count(h) AS c").single()["c"]

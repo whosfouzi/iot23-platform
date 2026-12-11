@@ -90,3 +90,40 @@ def test_reload_is_idempotent(tmp_path):
     assert db.flows.count_documents({}) == 2
     assert db.captures.count_documents({}) == 1
     assert db.rejects.count_documents({}) == 3
+
+
+def test_reservoir_sampling_caps_flows_and_preserves_totals(tmp_path):
+    rows = [line(uid=f"U{i}", tail="(empty)   benign   -" if i % 4 == 0 else "(empty)   Malicious   DDoS")
+            for i in range(50)]
+    f = write_capture(tmp_path / "CTU-Test-2-1.conn.log.labeled", rows)
+    rep = pipeline.ingest_capture(f, db=None, max_flows=15, seed=42)
+    assert rep["lines_seen"] == 50
+    assert rep["inserted"] == 15
+    assert rep["sampled"] is True
+    assert rep["sample_method"] == "reservoir_L"
+    assert rep["source_labels"] == {"Benign": 13, "Malicious": 37}
+
+
+def test_ingest_archive_streams_captures(tmp_path):
+    import io
+    import tarfile
+    from helpers import header
+
+    archive = tmp_path / "sample.tar.gz"
+    c1 = (header() + "\n" + "\n".join(line(uid=f"A{i}") for i in range(12)) + "\n").encode()
+    c2 = (header() + "\n" + "\n".join(line(uid=f"B{i}", tail="(empty)   benign   -") for i in range(4)) + "\n").encode()
+    with tarfile.open(archive, "w:gz") as tf:
+        for name, data in [
+            ("opt/IoTScenarios/CTU-IoT-Malware-Capture-9-1/bro/conn.log.labeled", c1),
+            ("opt/IoTScenarios/CTU-Honeypot-Capture-7-1/Somfy-01/bro/conn.log.labeled", c2),
+        ]:
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+    reps = {r["_id"]: r for r in pipeline.ingest_archive(archive, db=None, max_flows=5, seed=42)}
+    assert set(reps) == {"CTU-IoT-Malware-Capture-9-1", "CTU-Honeypot-Capture-7-1"}
+    assert reps["CTU-IoT-Malware-Capture-9-1"]["lines_seen"] == 12
+    assert reps["CTU-IoT-Malware-Capture-9-1"]["inserted"] == 5
+    assert reps["CTU-Honeypot-Capture-7-1"]["inserted"] == 4
+    assert reps["CTU-Honeypot-Capture-7-1"]["sampled"] is False

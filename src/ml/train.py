@@ -31,15 +31,27 @@ CATEGORICAL = ["proto", "conn_state", "service"]
 GRAPH = ["src_out_degree", "src_in_degree", "dst_in_degree"]
 FEATURE_SETS = {"flow": NUMERIC + CATEGORICAL,
                 "flow+graph": NUMERIC + CATEGORICAL + GRAPH}
-
-FOLDS = {
-    "test_1-1": ["CTU-IoT-Malware-Capture-1-1"],
-    "test_3-1": ["CTU-IoT-Malware-Capture-3-1"],
-    "test_34-1": ["CTU-IoT-Malware-Capture-34-1"],
-    "test_honeypots+20-1": ["CTU-Honeypot-Capture-4-1", "CTU-Honeypot-Capture-5-1",
-                            "CTU-Honeypot-Capture-7-1", "CTU-IoT-Malware-Capture-20-1"],
-}
 TARGET = "y"
+
+
+def build_folds(df, n_folds=5):
+    """Assign whole captures to balanced cross-capture folds via snake ordering by malicious rate."""
+    stats = (
+        df.groupby("capture_id")[TARGET]
+        .agg(rate="mean", n="count")
+        .reset_index()
+        .sort_values(["rate", "n", "capture_id"])
+    )
+    cids = list(stats["capture_id"])
+    k = min(n_folds, len(cids))
+    if k < 2:
+        raise ValueError(f"Need at least 2 captures for cross-capture evaluation, got {len(cids)}")
+    buckets = [[] for _ in range(k)]
+    for idx, cid in enumerate(cids):
+        cycle = idx // k
+        slot = idx % k if cycle % 2 == 0 else (k - 1 - idx % k)
+        buckets[slot].append(cid)
+    return {f"fold_{i + 1}": caps for i, caps in enumerate(buckets)}
 
 
 def cap_per_capture(df, cap, seed=42):
@@ -112,11 +124,13 @@ def log_row(set_name, model_name, m):
 
 def run_cross_capture(df, sets, cap, quick, with_xgb):
     results, importances = [], []
-    for fold, test_caps in FOLDS.items():
+    folds = build_folds(df)
+    for fold, test_caps in folds.items():
         test = df[df["capture_id"].isin(test_caps)]
         train = cap_per_capture(df[~df["capture_id"].isin(test_caps)], cap)
-        print(f"\n=== cross-capture {fold}: train {len(train):,} rows ({int(train[TARGET].sum()):,} malicious) | "
-              f"test {len(test):,} rows ({int(test[TARGET].sum()):,} malicious)")
+        short = [c.replace("CTU-IoT-Malware-Capture-", "").replace("CTU-Honeypot-Capture-", "HP-") for c in test_caps]
+        print(f"\n=== cross-capture {fold} ({', '.join(short)}): train {len(train):,} rows "
+              f"({int(train[TARGET].sum()):,} malicious) | test {len(test):,} rows ({int(test[TARGET].sum()):,} malicious)")
         for set_name, feats in sets.items():
             Xtr, Xte = prepare(train, test, feats)
             ytr, yte = train[TARGET].values, test[TARGET].values

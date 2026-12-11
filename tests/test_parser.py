@@ -89,6 +89,15 @@ def test_capture_id_from_path():
         == "CTU-IoT-Malware-Capture-3-1"
 
 
+def test_capture_id_from_archive_member():
+    assert zp.capture_id_from_archive_member(
+        "opt/Malware-Project/BigDataset/IoTScenarios/CTU-Honeypot-Capture-7-1/Somfy-01/bro/conn.log.labeled"
+    ) == "CTU-Honeypot-Capture-7-1"
+    assert zp.capture_id_from_archive_member(
+        "opt/Malware-Project/BigDataset/IoTScenarios/CTU-IoT-Malware-Capture-1-1/bro/conn.log.labeled"
+    ) == "CTU-IoT-Malware-Capture-1-1"
+
+
 def test_sha256_matches_hashlib_and_changes_with_content(tmp_path):
     p = tmp_path / "f.txt"
     p.write_bytes(b"hello")

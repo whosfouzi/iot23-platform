@@ -1,20 +1,20 @@
 {
   "top10_talkers": {
     "redis": {
-      "median_ms": 0.29
+      "median_ms": 0.248
     },
     "mongodb": {
-      "median_ms": 145.08
+      "median_ms": 136.973
     },
-    "ratio": 500.3
+    "ratio": 552.3
   },
   "flows_per_minute": {
     "redis": {
-      "median_ms": 23.642
+      "median_ms": 23.864
     },
     "mongodb": {
-      "median_ms": 199.033
+      "median_ms": 234.146
     },
-    "ratio": 8.4
+    "ratio": 9.8
   }
 }

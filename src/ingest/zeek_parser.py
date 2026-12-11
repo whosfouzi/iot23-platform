@@ -91,26 +91,40 @@ def parse_line(line):
     return rec
 
 
+def parse_stream(lines):
+    """Yield (line_no, record, error) for every data line in a text stream.
+    Exactly one of record / error is None."""
+    for line_no, line in enumerate(lines, start=1):
+        if line.startswith("#"):
+            if line.startswith("#fields"):
+                check_header(line)
+            continue
+        if not line.strip():
+            continue
+        try:
+            yield line_no, parse_line(line), None
+        except ParseError as e:
+            yield line_no, None, f"{e} | raw: {line[:120]!r}"
+
+
 def parse_file(path):
     """Yield (line_no, record, error) for every data line.
     Exactly one of record / error is None."""
     with open(path, "r", encoding="utf-8", errors="replace") as f:
-        for line_no, line in enumerate(f, start=1):
-            if line.startswith("#"):
-                if line.startswith("#fields"):
-                    check_header(line)
-                continue
-            if not line.strip():
-                continue
-            try:
-                yield line_no, parse_line(line), None
-            except ParseError as e:
-                yield line_no, None, f"{e} | raw: {line[:120]!r}"
+        yield from parse_stream(f)
 
 
 def capture_id_from_path(path):
     """'CTU-IoT-Malware-Capture-3-1.conn.log.labeled' -> 'CTU-IoT-Malware-Capture-3-1'"""
     return Path(path).name.replace(".conn.log.labeled", "")
+
+
+def capture_id_from_archive_member(member_name):
+    """Extract capture ID from an archive path like '.../CTU-Honeypot-Capture-7-1/Somfy-01/bro/conn.log.labeled'."""
+    for part in Path(member_name).parts:
+        if part.startswith("CTU-"):
+            return part
+    return capture_id_from_path(member_name)
 
 
 def sha256_file(path, chunk=1 << 20):

@@ -1,26 +1,26 @@
 {
   "neo4j_g1_top_scanners": {
-    "median_s": 0.8491,
+    "median_s": 2.9391,
     "runs_s": [
-      1.396,
-      0.8491,
-      0.7815
+      5.552,
+      2.9391,
+      2.4331
     ]
   },
   "neo4j_g2_hosts_per_capture": {
-    "median_s": 0.5683,
+    "median_s": 1.9603,
     "runs_s": [
-      0.6061,
-      0.5683,
-      0.5586
+      2.0597,
+      1.8988,
+      1.9603
     ]
   },
   "neo4j_g3_shared_targets": {
-    "median_s": 0.3351,
+    "median_s": 1.811,
     "runs_s": [
-      0.3591,
-      0.3351,
-      0.2787
+      1.9806,
+      1.2181,
+      1.811
     ]
   },
   "g4_large_fanout_host": {
@@ -29,19 +29,19 @@
     "hosts_in_answer": 0,
     "results_identical": true,
     "neo4j": {
-      "median_s": 0.0196,
+      "median_s": 0.0241,
       "runs_s": [
-        0.0191,
-        0.0197,
-        0.0196
+        0.0315,
+        0.0224,
+        0.0241
       ]
     },
     "mongodb": {
-      "median_s": 0.2965,
+      "median_s": 0.3228,
       "runs_s": [
-        0.5885,
-        0.2921,
-        0.2965
+        0.9839,
+        0.3228,
+        0.3028
       ]
     }
   },
@@ -51,19 +51,19 @@
     "hosts_in_answer": 11,
     "results_identical": true,
     "neo4j": {
-      "median_s": 0.0016,
+      "median_s": 0.0015,
       "runs_s": [
         0.0024,
-        0.0016,
+        0.0015,
         0.0015
       ]
     },
     "mongodb": {
       "median_s": 0.0021,
       "runs_s": [
-        0.0021,
-        0.002,
-        0.0022
+        0.0029,
+        0.0019,
+        0.0021
       ]
     }
   }

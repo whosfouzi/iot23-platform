@@ -1,4 +1,4 @@
-.PHONY: up down ingest indexes graph redis features train dashboard test bench-mongo bench-graph bench-redis all
+.PHONY: up down ingest indexes graph redis features train replay dashboard test bench-mongo bench-graph bench-redis all
 PY ?= python3
 
 up:
@@ -25,8 +25,11 @@ features:
 train:
 	$(PY) src/ml/train.py
 
+replay:
+	$(PY) src/redis_layer/replay.py --capture CTU-IoT-Malware-Capture-3-1 --speed 600 --limit 20000
+
 dashboard:
-	$(PY) -m streamlit run src/dashboard/app.py
+	streamlit run src/dashboard/app.py
 
 test:
 	$(PY) -m pytest -q

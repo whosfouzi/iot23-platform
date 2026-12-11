@@ -13,6 +13,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src" / "redis_layer"))
 import redis_queries as rq  # noqa: E402
+import replay as rp  # noqa: E402
 
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb://localhost:27018")
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379")
@@ -50,14 +51,17 @@ def load_captures(db):
         return pd.DataFrame()
     df = pd.DataFrame(rows)
     df["capture"] = df["_id"]
+    df["name"] = df["capture"].apply(capture_label)
+    df["raw_flows"] = (df["lines_seen"] if "lines_seen" in df.columns else df["inserted"]).fillna(df["inserted"]).astype(int)
+    df["sampled"] = (df["sampled"].fillna(False).astype(bool) if "sampled" in df.columns else False)
     df["malicious"] = df["labels"].apply(lambda d: d.get("Malicious", 0))
     df["benign"] = df["labels"].apply(lambda d: d.get("Benign", 0))
     df["malicious_pct"] = (100 * df["malicious"] / df["inserted"]).round(2)
     df["start"] = pd.to_datetime(df["ts_min"], unit="s", utc=True)
     df["end"] = pd.to_datetime(df["ts_max"], unit="s", utc=True)
     df["sha256"] = df["sha256"].str[:12]
-    cols = ["capture", "inserted", "malicious", "benign", "malicious_pct", "rejected_total",
-            "label_case_fixed", "start", "end", "flows_per_second", "sha256"]
+    cols = ["capture", "name", "raw_flows", "inserted", "sampled", "malicious", "benign", "malicious_pct",
+            "rejected_total", "label_case_fixed", "start", "end", "flows_per_second", "sha256"]
     return df[cols].sort_values("capture").reset_index(drop=True)
 
 
@@ -156,3 +160,140 @@ def redis_comparison():
     return pd.DataFrame([{"query": k, "redis_ms": v["redis"]["median_ms"],
                           "mongodb_ms": v["mongodb"]["median_ms"], "ratio": v["ratio"]}
                          for k, v in r.items()])
+
+
+# ================================================================= added panels
+CAPTURE_LABELS = {  # devices / malware families from the IoT-23 documentation
+    "CTU-IoT-Malware-Capture-1-1": "1-1 Hide and Seek",
+    "CTU-IoT-Malware-Capture-3-1": "3-1 Muhstik",
+    "CTU-IoT-Malware-Capture-7-1": "7-1 Mirai",
+    "CTU-IoT-Malware-Capture-8-1": "8-1 Hakai",
+    "CTU-IoT-Malware-Capture-9-1": "9-1 Hajime",
+    "CTU-IoT-Malware-Capture-17-1": "17-1 Kenjiro",
+    "CTU-IoT-Malware-Capture-20-1": "20-1 Torii",
+    "CTU-IoT-Malware-Capture-21-1": "21-1 Torii",
+    "CTU-IoT-Malware-Capture-33-1": "33-1 Kenjiro",
+    "CTU-IoT-Malware-Capture-34-1": "34-1 Mirai",
+    "CTU-IoT-Malware-Capture-35-1": "35-1 Mirai",
+    "CTU-IoT-Malware-Capture-36-1": "36-1 Okiru",
+    "CTU-IoT-Malware-Capture-39-1": "39-1 IRCBot",
+    "CTU-IoT-Malware-Capture-42-1": "42-1 Trojan",
+    "CTU-IoT-Malware-Capture-43-1": "43-1 Mirai",
+    "CTU-IoT-Malware-Capture-44-1": "44-1 Mirai",
+    "CTU-IoT-Malware-Capture-48-1": "48-1 Mirai",
+    "CTU-IoT-Malware-Capture-49-1": "49-1 Mirai",
+    "CTU-IoT-Malware-Capture-52-1": "52-1 Mirai",
+    "CTU-IoT-Malware-Capture-60-1": "60-1 Gafgyt",
+    "CTU-Honeypot-Capture-4-1": "4-1 Philips Hue",
+    "CTU-Honeypot-Capture-5-1": "5-1 Amazon Echo",
+    "CTU-Honeypot-Capture-7-1": "7-1 Somfy",
+}
+
+
+def capture_label(cid):
+    return CAPTURE_LABELS.get(cid, cid)
+
+
+def quality_detail(db, capture):
+    """Reject reasons, missing rates, protocol and label distributions of one capture (MongoDB: captures)."""
+    doc = db.captures.find_one({"_id": capture})
+    if not doc:
+        return None
+    missing = pd.DataFrame(sorted(doc.get("null_rate", {}).items(), key=lambda kv: -kv[1]),
+                           columns=["field", "missing_pct"])
+    missing["missing_pct"] = (100 * missing["missing_pct"]).round(2)
+    protocols = pd.DataFrame(sorted(doc.get("protocols", {}).items(), key=lambda kv: -kv[1]),
+                             columns=["protocol", "flows"])
+    detailed = pd.DataFrame(sorted(doc.get("detailed_labels", {}).items(), key=lambda kv: -kv[1]),
+                            columns=["detailed_label", "flows"])
+    return {"rejected_total": doc.get("rejected_total", 0), "reject_reasons": doc.get("reject_reasons", {}),
+            "label_case_fixed": doc.get("label_case_fixed", 0),
+            "lines_seen": doc.get("lines_seen", doc.get("inserted", 0)),
+            "inserted": doc.get("inserted", 0),
+            "sampled": bool(doc.get("sampled", False)),
+            "sample_method": doc.get("sample_method", "full"),
+            "sample_rate": doc.get("sample_rate", 1.0),
+            "source_labels": doc.get("source_labels", {}),
+            "missing": missing, "protocols": protocols, "detailed": detailed}
+
+
+def conn_state_matrix(db):
+    """Share of malicious flows per (capture, connection state): the label semantics differ per capture."""
+    rows = db.flows.aggregate([
+        {"$group": {"_id": {"c": "$capture_id", "s": "$conn_state"}, "flows": {"$sum": 1},
+                    "malicious": {"$sum": {"$cond": ["$is_malicious", 1, 0]}}}}], allowDiskUse=True)
+    out = [{"capture": r["_id"]["c"], "capture_name": capture_label(r["_id"]["c"]), "conn_state": r["_id"]["s"],
+            "flows": r["flows"], "malicious_pct": round(100 * r["malicious"] / r["flows"], 1)} for r in rows]
+    return pd.DataFrame(out, columns=["capture", "capture_name", "conn_state", "flows", "malicious_pct"])
+
+
+NEIGHBOURHOOD = """
+MATCH (h:Host {uid: $uid})-[r:COMMUNICATES_WITH]-(o:Host)
+RETURN startNode(r).ip AS src, endNode(r).ip AS dst, r.flows AS flows, r.malicious_flows AS malicious_flows
+ORDER BY r.flows DESC LIMIT $n
+"""
+
+
+def graph_neighbourhood(driver, capture, ip, n=15):
+    with driver.session() as s:
+        rows = [x.data() for x in s.run(NEIGHBOURHOOD, uid=f"{capture}|{ip}", n=n)]
+    return pd.DataFrame(rows, columns=["src", "dst", "flows", "malicious_flows"])
+
+
+def to_dot(df, center_ip):
+    """Graphviz DOT text: red edges carry at least one malicious flow, width grows with the flow count."""
+    import math
+
+    def q(x):
+        return '"' + str(x).replace('"', "") + '"'
+
+    lines = ["digraph G {", 'rankdir=LR; bgcolor="transparent";',
+             'node [shape=ellipse, style=filled, fillcolor="#EEF2F7", fontname="Helvetica", fontsize=10];',
+             'edge [fontname="Helvetica", fontsize=9];']
+    for node in sorted(set(df["src"]) | set(df["dst"])):
+        if node == center_ip:
+            lines.append(f'{q(node)} [shape=box, fillcolor="#1F3A5F", fontcolor="white"];')
+    for row in df.itertuples():
+        mal = int(row.malicious_flows or 0)
+        color = "#C0392B" if mal > 0 else "#7F8C8D"
+        label = f"{int(row.flows)} flows" + (f", {mal} malicious" if mal else "")
+        lines.append(f'{q(row.src)} -> {q(row.dst)} [label={q(label)}, color="{color}", '
+                     f'penwidth={1 + math.log10(int(row.flows) + 1):.1f}];')
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def load_importance(path=None):
+    p = Path(path) if path else BENCH_DIR / "ml_importance.csv"
+    return pd.read_csv(p) if p.exists() else None
+
+
+def importance_top(df, protocol, fold, model, features, n=12):
+    d = df[(df["protocol"] == protocol) & (df["fold"] == fold) & (df["model"] == model) & (df["features"] == features)]
+    return d.nlargest(n, "importance")[["feature", "importance"]].reset_index(drop=True)
+
+
+def live_state(r, capture):
+    """Everything the Live replay tab shows, read from the iot:live:* keys written by replay.py."""
+    stats = r.hgetall(rp.k_stats(capture))
+    minutes = r.zrange(rp.k_minutes(capture), 0, -1)
+    series = pd.DataFrame(columns=["benign", "malicious"])
+    if minutes:
+        pipe = r.pipeline(transaction=False)
+        for m in minutes:
+            pipe.hgetall(rp.k_min(capture, m))
+        rows = pipe.execute()
+        df = pd.DataFrame([{"minute": int(m), "flows": int(h.get("flows", 0)), "malicious": int(h.get("malicious", 0))}
+                           for m, h in zip(minutes, rows)])
+        df["time"] = pd.to_datetime(df["minute"], unit="s", utc=True)
+        df["benign"] = df["flows"] - df["malicious"]
+        series = df.set_index("time")[["benign", "malicious"]]
+    info = r.hgetall(rp.k_alert_info(capture))
+    alerts = []
+    for ip, n in r.zrevrange(rp.k_alerts(capture), 0, 19, withscores=True):
+        alerts.append({"host": ip, "peak_distinct_destinations": int(n),
+                       "first_alert_at": pd.to_datetime(float(info[ip]), unit="s", utc=True) if ip in info else None,
+                       "confirmed_by_labels": int(r.zscore(f"{rq.PREFIX}:talkers_mal:{capture}", ip) or 0) > 0})
+    return {"stats": stats, "series": series,
+            "alerts": pd.DataFrame(alerts, columns=["host", "peak_distinct_destinations", "first_alert_at",
+                                                    "confirmed_by_labels"])}
