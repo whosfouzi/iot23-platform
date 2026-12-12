@@ -64,9 +64,9 @@ def to_row(doc):
 
 def reset_graph(session):
     """Delete relationships then nodes in bounded batches so hub nodes never exhaust Neo4j memory."""
-    while session.run("MATCH ()-[r]->() WITH r LIMIT 50000 DELETE r RETURN count(r) AS c").single()["c"] > 0:
+    while session.run("MATCH ()-[r]->() WITH r LIMIT 10000 DELETE r RETURN count(r) AS c").single()["c"] > 0:
         pass
-    while session.run("MATCH (n) WITH n LIMIT 50000 DELETE n RETURN count(n) AS c").single()["c"] > 0:
+    while session.run("MATCH (n) WITH n LIMIT 10000 DELETE n RETURN count(n) AS c").single()["c"] > 0:
         pass
     session.run("CREATE CONSTRAINT host_uid IF NOT EXISTS FOR (h:Host) REQUIRE h.uid IS UNIQUE").consume()
 

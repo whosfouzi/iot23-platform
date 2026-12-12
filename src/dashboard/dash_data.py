@@ -44,23 +44,49 @@ def get_neo4j():
     return driver
 
 
+def format_coverage(sampled, sampling_fraction):
+    if not sampled:
+        return "full (100%)"
+    pct = 100 * float(sampling_fraction)
+    return f"sampled ({pct:.2f}%)" if pct >= 0.01 else f"sampled ({pct:.3f}%)"
+
+
 # ---- MongoDB: provenance + quality -------------------------------------------------------
 def load_captures(db):
-    rows = list(db.captures.find({}, {"null_rate": 0, "detailed_labels": 0, "protocols": 0}))
+    rows = list(db.captures.find({}, {"null_rate": 0, "detailed_labels": 0, "protocols": 0, "source_conn_states": 0}))
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
     df["capture"] = df["_id"]
     df["name"] = df["capture"].apply(capture_label)
-    df["raw_flows"] = (df["lines_seen"] if "lines_seen" in df.columns else df["inserted"]).fillna(df["inserted"]).astype(int)
-    df["sampled"] = (df["sampled"].fillna(False).astype(bool) if "sampled" in df.columns else False)
+    src_col = df["source_flows"] if "source_flows" in df.columns else (
+        df["lines_seen"] if "lines_seen" in df.columns else df["inserted"]
+    )
+    df["source_flows"] = src_col.fillna(df["inserted"]).astype(int)
+    df["raw_flows"] = df["source_flows"]
+    df["sampled"] = df["sampled"].fillna(False).astype(bool) if "sampled" in df.columns else False
+    if "sampling_fraction" in df.columns:
+        df["sampling_fraction"] = df["sampling_fraction"].fillna(df["inserted"] / df["source_flows"]).astype(float)
+    else:
+        df["sampling_fraction"] = (df["inserted"] / df["source_flows"]).round(6)
+    df["coverage"] = [format_coverage(s, f) for s, f in zip(df["sampled"], df["sampling_fraction"])]
+
+    src_labels_col = df["source_labels"] if "source_labels" in df.columns else df["labels"]
+    src_labels_list = [d if isinstance(d, dict) else lab for d, lab in zip(src_labels_col, df["labels"])]
+    df["source_malicious"] = [int(d.get("Malicious", 0)) for d in src_labels_list]
+    df["source_benign"] = [int(d.get("Benign", 0)) for d in src_labels_list]
+    df["source_malicious_pct"] = (100 * df["source_malicious"] / df["source_flows"]).round(2)
+
     df["malicious"] = df["labels"].apply(lambda d: d.get("Malicious", 0))
     df["benign"] = df["labels"].apply(lambda d: d.get("Benign", 0))
     df["malicious_pct"] = (100 * df["malicious"] / df["inserted"]).round(2)
+    df["sample_diff_pct"] = (df["malicious_pct"] - df["source_malicious_pct"]).round(3)
     df["start"] = pd.to_datetime(df["ts_min"], unit="s", utc=True)
     df["end"] = pd.to_datetime(df["ts_max"], unit="s", utc=True)
     df["sha256"] = df["sha256"].str[:12]
-    cols = ["capture", "name", "raw_flows", "inserted", "sampled", "malicious", "benign", "malicious_pct",
+    cols = ["capture", "name", "coverage", "sampled", "source_flows", "raw_flows", "inserted", "sampling_fraction",
+            "source_malicious", "source_benign", "source_malicious_pct",
+            "malicious", "benign", "malicious_pct", "sample_diff_pct",
             "rejected_total", "label_case_fixed", "start", "end", "flows_per_second", "sha256"]
     return df[cols].sort_values("capture").reset_index(drop=True)
 
@@ -206,19 +232,40 @@ def quality_detail(db, capture):
                              columns=["protocol", "flows"])
     detailed = pd.DataFrame(sorted(doc.get("detailed_labels", {}).items(), key=lambda kv: -kv[1]),
                             columns=["detailed_label", "flows"])
+    source_flows = doc.get("source_flows", doc.get("lines_seen", doc.get("inserted", 0)))
+    inserted = doc.get("inserted", 0)
+    sampled = bool(doc.get("sampled", False))
+    sampling_fraction = doc.get("sampling_fraction", doc.get("sample_rate", (inserted / source_flows if source_flows else 1.0)))
     return {"rejected_total": doc.get("rejected_total", 0), "reject_reasons": doc.get("reject_reasons", {}),
             "label_case_fixed": doc.get("label_case_fixed", 0),
-            "lines_seen": doc.get("lines_seen", doc.get("inserted", 0)),
-            "inserted": doc.get("inserted", 0),
-            "sampled": bool(doc.get("sampled", False)),
+            "source_flows": source_flows,
+            "lines_seen": source_flows,
+            "inserted": inserted,
+            "sampled": sampled,
+            "coverage": format_coverage(sampled, sampling_fraction),
             "sample_method": doc.get("sample_method", "full"),
-            "sample_rate": doc.get("sample_rate", 1.0),
+            "sampling_fraction": sampling_fraction,
             "source_labels": doc.get("source_labels", {}),
+            "labels": doc.get("labels", {}),
             "missing": missing, "protocols": protocols, "detailed": detailed}
 
 
 def conn_state_matrix(db):
-    """Share of malicious flows per (capture, connection state): the label semantics differ per capture."""
+    """Share of malicious flows per (capture, connection state): prefers exact source_conn_states when present."""
+    docs = list(db.captures.find({"source_conn_states": {"$exists": True}}, {"source_conn_states": 1}))
+    if docs:
+        out = []
+        for doc in docs:
+            cid = doc["_id"]
+            for row in doc.get("source_conn_states", []):
+                flows = int(row["flows"])
+                mal = int(row["malicious"])
+                if flows > 0:
+                    out.append({"capture": cid, "capture_name": capture_label(cid),
+                                "conn_state": row["conn_state"], "flows": flows,
+                                "malicious_pct": round(100 * mal / flows, 1)})
+        return pd.DataFrame(out, columns=["capture", "capture_name", "conn_state", "flows", "malicious_pct"])
+
     rows = db.flows.aggregate([
         {"$group": {"_id": {"c": "$capture_id", "s": "$conn_state"}, "flows": {"$sum": 1},
                     "malicious": {"$sum": {"$cond": ["$is_malicious", 1, 0]}}}}], allowDiskUse=True)

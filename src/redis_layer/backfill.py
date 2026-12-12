@@ -50,6 +50,21 @@ def mongo_malicious_ports(db, cid):
     ], allowDiskUse=True))
 
 
+def exact_minutes(db, cid):
+    rows = db.exact_minutes.find({"capture_id": cid}, {"_id": 0, "minute": 1, "flows": 1, "malicious": 1, "bytes": 1}).sort("minute", 1)
+    return list(rows)
+
+
+def exact_talkers(db, cid):
+    rows = db.exact_talkers.find({"capture_id": cid}, {"_id": 0, "src_ip": 1, "flows": 1, "malicious": 1})
+    return [{"_id": r["src_ip"], "flows": r["flows"], "malicious": r["malicious"]} for r in rows]
+
+
+def exact_malicious_ports(db, cid):
+    rows = db.exact_mal_ports.find({"capture_id": cid}, {"_id": 0, "dst_port": 1, "flows": 1})
+    return [{"_id": r["dst_port"], "flows": r["flows"]} for r in rows]
+
+
 def _chunks(mapping, size=CHUNK):
     items = list(mapping.items())
     for i in range(0, len(items), size):
@@ -87,11 +102,15 @@ def write_capture(r, cid, minutes, talkers, ports):
     r.sadd(f"{PREFIX}:captures", cid)
 
 
-def validate(r, db, cid):
+def validate(r, db, cid, exact=False):
     """Compare Redis totals with the provenance record written at ingestion."""
     cap = db.captures.find_one({"_id": cid})
-    exp_flows = cap["inserted"]
-    exp_mal = cap["labels"].get("Malicious", 0)
+    if exact and "source_flows" in cap and "source_labels" in cap:
+        exp_flows = sum(cap["source_labels"].values()) or cap["source_flows"]
+        exp_mal = cap["source_labels"].get("Malicious", 0)
+    else:
+        exp_flows = cap["inserted"]
+        exp_mal = cap["labels"].get("Malicious", 0)
     minutes = r.zrange(f"{PREFIX}:minutes:{cid}", 0, -1)
     pipe = r.pipeline(transaction=False)
     for m in minutes:
@@ -119,11 +138,16 @@ def main():
     for cap in db.captures.find({}, {"_id": 1}).sort("_id", 1):
         cid = cap["_id"]
         t0 = time.time()
-        minutes, talkers, ports = mongo_minutes(db, cid), mongo_talkers(db, cid), mongo_malicious_ports(db, cid)
+        use_exact = db.exact_minutes.count_documents({"capture_id": cid}, limit=1) > 0
+        if use_exact:
+            minutes, talkers, ports = exact_minutes(db, cid), exact_talkers(db, cid), exact_malicious_ports(db, cid)
+        else:
+            minutes, talkers, ports = mongo_minutes(db, cid), mongo_talkers(db, cid), mongo_malicious_ports(db, cid)
         write_capture(r, cid, minutes, talkers, ports)
-        ok, (ef, gf, tt, em, gm) = validate(r, db, cid)
+        ok, (ef, gf, tt, em, gm) = validate(r, db, cid, exact=use_exact)
         all_ok &= ok
-        print(f"{cid:<32} minutes={len(minutes):>5} talkers={len(talkers):>6} ports={len(ports):>4} "
+        src_tag = "exact" if use_exact else "flows"
+        print(f"{cid:<32} [{src_tag}] minutes={len(minutes):>5} talkers={len(talkers):>6} ports={len(ports):>4} "
               f"{time.time() - t0:5.1f}s  check={'OK' if ok else 'MISMATCH'}"
               + ("" if ok else f"  expected flows/mal={ef}/{em} got flows/talkers/mal={gf}/{tt}/{gm}"))
     print(f"\nDone in {time.time() - t_all:.1f}s | all captures validated: {all_ok}")

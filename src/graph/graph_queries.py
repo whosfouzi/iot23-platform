@@ -40,8 +40,8 @@ ORDER BY capture
 
 # G3: destinations contacted by the largest number of different sources
 SHARED_TARGETS = """
-MATCH (s:Host)-[:COMMUNICATES_WITH]->(d:Host)
-WITH d, count(s) AS n_sources
+MATCH (d:Host)
+WITH d, COUNT { ()-[:COMMUNICATES_WITH]->(d) } AS n_sources
 WHERE n_sources > 1
 RETURN d.capture_id AS capture, d.ip AS destination, n_sources
 ORDER BY n_sources DESC, destination LIMIT 10

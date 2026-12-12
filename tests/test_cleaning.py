@@ -90,18 +90,41 @@ def test_reload_is_idempotent(tmp_path):
     assert db.flows.count_documents({}) == 2
     assert db.captures.count_documents({}) == 1
     assert db.rejects.count_documents({}) == 3
+    assert db.exact_minutes.count_documents({"capture_id": "CTU-Test-1-1"}) == 1
+    assert db.exact_talkers.count_documents({"capture_id": "CTU-Test-1-1"}) == 1
+    assert db.exact_mal_ports.count_documents({"capture_id": "CTU-Test-1-1"}) == 1
+    cap = db.captures.find_one({"_id": "CTU-Test-1-1"})
+    assert cap["sampled"] is False
+    assert cap["source_flows"] == 5
+    assert cap["sampling_fraction"] == round(2 / 5, 6)
+    assert cap["source_labels"] == {"Malicious": 3, "Benign": 1}
+    assert cap["source_conn_states"] == [{"conn_state": "S0", "flows": 4, "malicious": 3}]
 
 
 def test_reservoir_sampling_caps_flows_and_preserves_totals(tmp_path):
+    mongomock = pytest.importorskip("mongomock")
+    db = mongomock.MongoClient()["iot23"]
     rows = [line(uid=f"U{i}", tail="(empty)   benign   -" if i % 4 == 0 else "(empty)   Malicious   DDoS")
             for i in range(50)]
     f = write_capture(tmp_path / "CTU-Test-2-1.conn.log.labeled", rows)
-    rep = pipeline.ingest_capture(f, db=None, max_flows=15, seed=42)
+    rep = pipeline.ingest_capture(f, db=db, max_flows=15, seed=42)
     assert rep["lines_seen"] == 50
+    assert rep["source_flows"] == 50
     assert rep["inserted"] == 15
     assert rep["sampled"] is True
+    assert rep["sampling_fraction"] == 0.3
     assert rep["sample_method"] == "reservoir_L"
+    assert rep["sample_seed"] == 42
     assert rep["source_labels"] == {"Benign": 13, "Malicious": 37}
+    assert rep["source_conn_states"] == [{"conn_state": "S0", "flows": 50, "malicious": 37}]
+    exact_min = list(db.exact_minutes.find({"capture_id": "CTU-Test-2-1"}))
+    assert sum(m["flows"] for m in exact_min) == 50
+    assert sum(m["malicious"] for m in exact_min) == 37
+    exact_talk = list(db.exact_talkers.find({"capture_id": "CTU-Test-2-1"}))
+    assert sum(t["flows"] for t in exact_talk) == 50
+    assert sum(t["malicious"] for t in exact_talk) == 37
+    exact_ports = list(db.exact_mal_ports.find({"capture_id": "CTU-Test-2-1"}))
+    assert sum(p["flows"] for p in exact_ports) == 37
 
 
 def test_ingest_archive_streams_captures(tmp_path):

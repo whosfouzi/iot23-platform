@@ -155,6 +155,11 @@ def main():
     r = redis.Redis.from_url(a.redis_url, decode_responses=True)
     r.ping()
     db = queries.get_db()
+    cap = db.captures.find_one({"_id": a.capture}, {"sampled": 1, "sampling_fraction": 1, "source_flows": 1})
+    if cap and cap.get("sampled"):
+        print(f"WARNING: {a.capture} is sampled ({cap.get('sampling_fraction', 0):.2%} of "
+              f"{cap.get('source_flows', 0):,} flows); sliding-window scan counts reflect the sample only.",
+              flush=True)
     print(f"Replaying {a.capture} (speed x{a.speed:g}, limit {a.limit}, window {a.window}s, threshold {a.threshold}) ...",
           flush=True)
     res = run_replay(db, r, a.capture, a.speed, a.limit, a.window, a.threshold)
